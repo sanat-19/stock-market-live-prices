@@ -2,44 +2,30 @@ package main
 
 import (
 	"net/http"
-	"os"
 	"time"
 
-	"github.com/joho/godotenv"
 	log "github.com/sirupsen/logrus"
 
-	"stock-market/model"
+	"stock-market/appconfig"
 	"stock-market/pkg/batcher"
-	"stock-market/pkg/hub"
 	"stock-market/router"
 )
 
 func main() {
-	// Load .env into the environment. Real env vars (shell, Docker) are not overwritten.
-	if err := godotenv.Load(); err != nil {
-		log.Info("no .env file, using env vars and defaults")
+	if err := appconfig.Load(); err != nil {
+		log.WithError(err).Fatal("failed to load app config")
 	}
+	defer appconfig.Redis.Close()
 
-	port := envOr("PORT", "8080")
-	model.ServerID = envOr("SERVER_ID", "ws1")
+	batcher := batcher.New(1 * time.Second)
 
-	h := hub.New()
-	b := batcher.New(h, 1*time.Second)
+	go batcher.Run() // reads prices from redis, sends one batch per second to the hub
 
-	go b.Run() // batcher sends one batch per second to the hub
+	mux := router.New()
 
-	log.Infof("server %s starting on :%s", model.ServerID, port)
-
-	err := http.ListenAndServe(":"+port, router.New(h))
-	if err != nil {
-		log.Fatal(err)
+	addr := ":" + appconfig.Port
+	log.Infof("server %s listening on %s", appconfig.ServerID, addr)
+	if err := http.ListenAndServe(addr, mux); err != nil {
+		log.WithError(err).Fatal("server stopped")
 	}
-}
-
-// envOr returns the env var, or def if it is not set.
-func envOr(key, def string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return def
 }

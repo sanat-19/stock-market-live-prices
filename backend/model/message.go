@@ -1,8 +1,5 @@
 package model
 
-// ServerID is the name of this server, sent in every message. main sets it from SERVER_ID.
-var ServerID = "ws1"
-
 // PriceUpdate is the latest price of one stock.
 type PriceUpdate struct {
 	ID    int   `json:"id"`

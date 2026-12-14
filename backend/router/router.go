@@ -6,14 +6,14 @@ import (
 	"github.com/gorilla/mux"
 
 	"stock-market/api"
-	"stock-market/pkg/hub"
+	"stock-market/appconfig"
 )
 
-func New(h *hub.Hub) *mux.Router {
+func New() *mux.Router {
 	r := mux.NewRouter()
 	r.HandleFunc("/healthz", healthz).Methods("GET")
-	r.HandleFunc("/ws", api.WS(h)).Methods("GET")
-	r.HandleFunc("/stats", api.Stats(h)).Methods("GET")
+	r.HandleFunc("/ws", api.WS(appconfig.Hub)).Methods("GET")
+	r.HandleFunc("/stats", api.Stats(appconfig.Hub)).Methods("GET")
 	return r
 }
 
