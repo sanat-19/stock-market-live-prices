@@ -10,28 +10,55 @@ frontend-sim --WebSocket--> nginx (load balancer) --------+
 
 ## Progress
 
+Order changed on 2026-12-14: the feeder and Redis come first, and Docker / nginx / Grafana come after the frontend.
+
 | # | Phase | Status |
 |---|---|---|
 | 1 | Go backend service skeleton | ✅ Done |
 | 2 | APIs and the WebSocket endpoint | ✅ Done (slow-client unit test skipped: no test files) |
-| 3 | The batcher | ✅ Done (proved with scratchpad harness, no test files) |
-| 4 | Docker | ⬜ Not started |
-| 5 | Nginx load balancer | ⬜ Not started |
-| 6 | Prometheus + Grafana | ⬜ Not started |
-| 7 | Price feed simulator (feeder) | ⬜ Not started |
-| 8 | Redis pub/sub | ⬜ Not started |
-| 9 | Frontend simulator | ⬜ Not started |
+| 3 | The batcher | ✅ Done (snapshot dropped by choice) |
+| 4 | Price feed simulator (feeder) | ✅ Done |
+| 5 | Redis pub/sub | 🟡 Feeder publishes; backend subscriber next |
+| 6 | Frontend simulator | ⬜ Not started |
+| 7 | Docker | ⬜ Not started |
+| 8 | Nginx load balancer | ⬜ Not started |
+| 9 | Prometheus + Grafana | ⬜ Not started |
 | 10 | Load test | ⬜ Not started |
 
 ## Rules (every phase)
 
 - One phase at a time. Show the plan and wait for an OK. Run the "Done when" checks, show the output, and stop.
-- Go, latest stable. Standard library first. `log/slog` for logs.
+- Go, latest stable. Simple, human-readable code.
+- Libraries chosen: `gorilla/mux`, `gorilla/websocket`, `logrus`, `go-redis/v9`, `godotenv`.
 - Prices are int64 in paise (no floats).
-- Config via env vars with defaults (`PORT`, `REDIS_ADDR`, `BATCH_INTERVAL`, ...).
-- `go test -race ./...` passes at the end of every phase that has Go code.
-- ws-server, feeder and frontend-sim live in separate folders with separate `main` packages, and none imports another.
+- Config via env vars with defaults (`PORT`, `SERVER_ID`, `REDIS_ADDR`, ...). The backend also loads `backend/.env`.
+- No `_test.go` files. Behaviour is proved with throwaway harnesses run with `-race`.
+- backend, feeder and frontend-sim live in separate folders with separate `go.mod` / `main`, and none imports another.
+- Redis code lives in a `db/` folder in each app.
 - Ask before creating folders.
+
+## Repository layout
+
+```
+stock-market-live-prices/
+├── stocks.json        shared: 100 stocks (id, symbol, name, start price in paise)
+├── backend/           ws-server (module stock-market)
+│   ├── main.go        wires hub + batcher + router; loads .env
+│   ├── api/           HTTP handlers: ws.go, stats.go
+│   ├── router/        routes only
+│   ├── model/         PriceUpdate, Message
+│   ├── pkg/hub/       client list, Broadcast, per-client WriteLoop, ping/pong
+│   ├── pkg/batcher/   latest price per stock, 1 batch per second
+│   └── db/            (next) Redis subscriber
+└── feeder/            price simulator (module feeder)
+    ├── main.go        random walk every second
+    └── db/redis.go    Redis publisher
+```
+
+Redis runs in Docker:
+```bash
+docker run -d --name stock-market-redis -p 6376:6379 redis:7
+```
 
 ## What I want to learn
 
@@ -44,74 +71,105 @@ frontend-sim --WebSocket--> nginx (load balancer) --------+
 
 ---
 
-## Phase 1: Go backend service skeleton
+## Phase 1: Go backend service skeleton ✅
 
 **Goal:** a runnable ws-server with nothing real in it yet.
 
-- [x] Decide the repository layout (`backend/` for ws-server)
-- [x] `go mod init`; `main.go` starts HTTP on `PORT` (default 8080)
-- [x] `GET /healthz` → 200 `ok`
-- [x] Graceful shutdown on SIGINT/SIGTERM using `context`
+- [x] Repository layout: `backend/` for ws-server
+- [x] `main.go` starts HTTP on `PORT` (default 8080)
+- [x] `GET /healthz` → 200 `ok` (gorilla/mux)
+- [ ] ~~Graceful shutdown~~ dropped by choice (plain `ListenAndServe`)
 - [x] Makefile: `run`, `test`, `build`
 
-**Done when:** `make run` and then `curl localhost:8080/healthz` prints `ok`, and Ctrl+C shuts down cleanly with a log line.
-
-## Phase 2: APIs and the WebSocket endpoint
+## Phase 2: APIs and the WebSocket endpoint ✅
 
 **Goal:** a client can connect over WebSocket and receive messages.
 
-- [x] Choose the library: `gorilla/websocket` (matches gorilla/mux, most examples)
+- [x] Library: `gorilla/websocket`
 - [x] `GET /ws` upgrades to WebSocket
 - [x] Hub: adds and removes clients on connect/disconnect
 - [x] Per-client writer goroutine + `chan []byte` (cap 4)
-- [x] Non-blocking `Broadcast` that drops the message when a client's buffer is full
-- [x] Ping every 30 s; close clients that don't answer
-- [x] ~~Fake ticker~~ replaced by: lines typed in the server terminal are broadcast (stdin reader in main.go)
+- [x] Non-blocking `Broadcast`; a client whose queue is full gets disconnected
+- [x] Ping every 30 s; clients with no pong within 60 s are closed
 - [x] `GET /stats` → number of connected clients
-- [x] Message format in `backend/model/message.go` (PriceUpdate, Message with `t`, `srv`, `items`)
+- [x] Message format in `backend/model/message.go`
 
-**Done when:** a client gets a message every second, two clients both get messages and `/stats` shows 2, and a slow-client unit test proves `Broadcast` does not block.
-
-## Phase 3: The batcher
+## Phase 3: The batcher ✅
 
 **Goal:** turn many price updates into one message per second per client.
 
 - Input: `{"id": 1, "p": 293150, "s": 1042, "ts": 1765650000000000000}`
-- Batch: `{"t": "batch", "items": [...]}`
-- Snapshot: `{"t": "snapshot", "items": [...]}`
+- Batch: `{"t": "batch", "srv": "ws1", "items": [...]}`
 
-- [x] Batcher with an input channel; `latest map[id]Update`; accepts an update only if its `s` is newer
-- [x] Every 1s (hardcoded): encode the changed stocks once and broadcast
-- [ ] ~~Keep a full snapshot~~ dropped by choice: new clients fill in from batches (~3 s for 98/100 stocks)
-- [ ] ~~Send the snapshot on each new connection~~ dropped by choice
+- [x] Input channel; `latest map[id]Update`; accepts an update only if its `s` is newer
+- [x] Every 1 s: encode the changed stocks once and broadcast
 - [x] Empty interval: send nothing (ping keeps the connection alive)
-- [x] Slow client (queue full) is disconnected
-- [x] In-process fake generator `pkg/fakegen` (100 stocks, random walk) until Phase 7
+- [ ] ~~Snapshot on connect~~ dropped by choice: new clients fill in from batches (~3 s for 98/100 stocks)
 
-**Done when:** a client gets a snapshot on connect and then one batch per second. Unit tests cover coalescing, ordering, and the empty interval (document which choice was made).
+**Proved:** coalescing (3 updates → only the last is sent), ordering (seq 5 after 6 is ignored), empty interval → no message.
 
-## Phase 4: Docker
+## Phase 4: Price feed simulator (feeder) ✅
 
-**Goal:** ws-server runs in a container.
+**Goal:** a separate app that produces prices for 100 stocks.
 
-- [ ] Multi-stage `Dockerfile` (golang → distroless/alpine)
-- [ ] `docker-compose.yml` with one ws-server
+- [x] `feeder/` with its own `go.mod`
+- [x] Shared `stocks.json` at the repo root (id, symbol, name, start price in paise); `STOCKS_FILE` env, default `../stocks.json`
+- [x] Every second, for every stock: random walk ±0.5%, increment `s`, set `ts`
+- [x] Publishes each update to Redis channel `prices` (`feeder/db/redis.go`, `REDIS_ADDR` default `localhost:6376`)
+- [x] If Redis is down: log a warning and retry next second
 
-**Done when:** `docker compose up --build`, then `ws://localhost:8080/ws` gets a snapshot + batches and `/healthz` works.
+**Done:** `redis-cli SUBSCRIBE prices` shows 100 messages per second with `s` going up per stock.
 
-## Phase 5: Nginx load balancer
+## Phase 5: Redis pub/sub 🟡
+
+**Goal:** all ws-servers show the same prices, coming from the feeder.
+
+- [x] Redis in Docker: `stock-market-redis` on port 6376
+- [x] Feeder: `PUBLISH prices <json>`
+- [x] Backend: `PORT` and `SERVER_ID` env vars (+ `.env` via godotenv)
+- [x] Remove the fake generator from the backend
+- [ ] Backend `db/`: `SUBSCRIBE prices` → batcher input; reconnect/resubscribe when Redis drops
+- [ ] `REDIS_ADDR` in `backend/.env`
+
+**Done when:**
+- `docker exec -it stock-market-redis redis-cli SUBSCRIBE prices` shows the raw messages. ✅
+- Two backend servers (`PORT=8080 SERVER_ID=ws1` and `PORT=8081 SERVER_ID=ws2`) send the same price for the same stock within ~1 s.
+- With Redis stopped, the servers keep running; with Redis started again, updates resume.
+
+## Phase 6: Frontend simulator
+
+**Goal:** see prices changing live in a browser.
+
+- [ ] Static `index.html`, plain JS, served by a tiny static server for now (nginx later)
+- [ ] Load `stocks.json` once, render 100 rows (symbol, name, price), keep `Map<id, rowElement>`
+- [ ] Connect to `ws://localhost:8080/ws` (via nginx later); redraw changed rows once per `requestAnimationFrame`
+- [ ] Ignore items whose `s` is not newer
+- [ ] Green flash when the price goes up, red when it goes down
+- [ ] Reconnect with backoff 1s, 2s, 4s … max 30s, + 0–1s jitter
+- [ ] Status line: `SERVER_ID`, last update age, messages received
+
+**Done when:** two tabs show the same prices every second, and stopping the server shows a reconnect and then the prices continue.
+
+## Phase 7: Docker
+
+**Goal:** everything runs with one command.
+
+- [ ] Multi-stage `Dockerfile` for backend and feeder (golang → small runtime image)
+- [ ] `docker-compose.yml`: redis, feeder, one backend
+
+**Done when:** `docker compose up --build`, then `ws://localhost:8080/ws` gets batches and `/healthz` works.
+
+## Phase 8: Nginx load balancer
 
 **Goal:** 3 ws-servers behind nginx.
 
 - [ ] Compose services: `ws1`, `ws2`, `ws3`, `nginx`
 - [ ] `upstream` with `least_conn`, `proxy_http_version 1.1`, `Upgrade` / `Connection "upgrade"`, long `proxy_read_timeout`
-- [ ] `SERVER_ID` in every message
+- [ ] nginx also serves the frontend
 
-**Done when:** 6 connections through `ws://localhost/ws` land on different servers, and stopping one server makes its clients reconnect to another.
+**Done when:** 6 connections through `ws://localhost/ws` land on different servers (visible from `srv`), and stopping one server makes its clients reconnect to another.
 
-*Note: prices differ between servers until Phase 8.*
-
-## Phase 6: Prometheus + Grafana
+## Phase 9: Prometheus + Grafana
 
 **Goal:** see what each ws-server is doing. Explain the concepts first, and the PromQL for every panel.
 
@@ -120,45 +178,6 @@ frontend-sim --WebSocket--> nginx (load balancer) --------+
 - [ ] `grafana` with a provisioned dashboard: connections per server, messages/s, bytes/s, dropped messages, goroutines, memory
 
 **Done when:** Grafana at `localhost:3000` shows live connections per server, and running `ws_connections` in Prometheus at `localhost:9090` shows one line per server.
-
-## Phase 7: Price feed simulator (feeder)
-
-**Goal:** a separate app that produces prices for 100 stocks.
-
-- [ ] 100 stocks (ids 1..100, symbol, start price in paise)
-- [ ] Every second: random walk, increment `s`, set `ts`, emit an update to stdout
-- [ ] `RATE` (default 1), `STOCKS` (default 100)
-- [ ] `stocks.json` (id, symbol, name) for the frontend-sim
-
-**Done when:** `go run ./<feeder>` prints 100 updates per second with `s` increasing per stock.
-
-## Phase 8: Redis pub/sub
-
-**Goal:** all ws-servers show the same prices, coming from the feeder.
-
-- [ ] Compose: `redis` (`redis:7`) + `feeder`
-- [ ] Feeder: `go-redis/v9`, `PUBLISH prices <json>`
-- [ ] ws-server: `SUBSCRIBE prices` → batcher; reconnect/resubscribe when Redis drops
-- [ ] Remove the fake generator
-
-**Done when:**
-- Clients on two different `SERVER_ID`s see the same price within ~1 s.
-- `redis-cli SUBSCRIBE prices` shows the raw messages.
-- With Redis stopped, the servers keep serving the last snapshot; with Redis started again, updates resume.
-
-## Phase 9: Frontend simulator
-
-**Goal:** see prices changing live in a browser.
-
-- [ ] Static `index.html`, plain JS, served by nginx or a tiny server (explain the choice)
-- [ ] Load `stocks.json`, render 100 rows, keep `Map<id, rowElement>`
-- [ ] Connect to `ws://localhost/ws`; redraw changed rows once per `requestAnimationFrame`
-- [ ] Ignore items whose `s` is not newer
-- [ ] Green flash when the price goes up, red when it goes down
-- [ ] Reconnect with backoff 1s, 2s, 4s … max 30s, + 0–1s jitter
-- [ ] Status line: `SERVER_ID`, last update age, messages received
-
-**Done when:** two tabs show the same prices every second, and stopping the tab's server shows a reconnect and then the prices continue.
 
 ## Phase 10: Load test
 
@@ -181,6 +200,14 @@ frontend-sim --WebSocket--> nginx (load balancer) --------+
 - Binary message format vs JSON (size/CPU)
 - Gateway that hands out server addresses (direct connections, no nginx in the data path)
 - Blog post draft and resume bullets (measured numbers only)
+
+## Blog notes so far
+
+- One slow client used to block everyone → per-client queue + non-blocking send + disconnect when full.
+- Ping/pong: writes "succeed" into the OS buffer even to a dead client; ping + read deadline finds it in ~60 s.
+- Batching: ~100 updates/s in → ~60–65 stocks per 1 s batch out (coalescing).
+- JSON batch ≈ 3.3 KB for ~65 stocks (~50 bytes per stock); encoded once for all clients.
+- Without a snapshot, a new client fills 60/100 stocks after 1 s, 98/100 after 3 s.
 
 ## Visibility plan
 
