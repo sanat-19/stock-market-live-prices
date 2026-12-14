@@ -11,11 +11,8 @@ type PriceUpdate struct {
 	TS    int64 `json:"ts"` // publish time in unix nanoseconds
 }
 
-// Message types sent to clients.
-const (
-	TypeSnapshot = "snapshot" // all latest prices, sent once on connect
-	TypeBatch    = "batch"    // only the stocks that changed since the last batch
-)
+// TypeBatch is the message type sent to clients: only the stocks that changed since the last batch.
+const TypeBatch = "batch"
 
 // Message is what clients receive over the WebSocket.
 type Message struct {

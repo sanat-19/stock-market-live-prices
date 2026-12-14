@@ -1,29 +1,23 @@
 package main
 
 import (
-	"bufio"
 	"net/http"
-	"os"
+	"time"
 
 	log "github.com/sirupsen/logrus"
 
+	"stock-market/pkg/batcher"
+	"stock-market/pkg/fakegen"
 	"stock-market/pkg/hub"
 	"stock-market/router"
 )
 
 func main() {
 	h := hub.New()
+	b := batcher.New(h, 1*time.Second)
 
-	// For now: every line typed in this terminal is sent to all clients.
-	go func() {
-		scanner := bufio.NewScanner(os.Stdin)
-		for scanner.Scan() {
-			h.Broadcast(scanner.Bytes())
-		}
-		if err := scanner.Err(); err != nil {
-			log.Error("reading stdin failed: ", err)
-		}
-	}()
+	go fakegen.Run(b.Input()) // fake prices go into the batcher
+	go b.Run()                // batcher sends one batch per second to the hub
 
 	log.Info("server starting on :8080")
 

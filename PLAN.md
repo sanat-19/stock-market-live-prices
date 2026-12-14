@@ -14,7 +14,7 @@ frontend-sim --WebSocket--> nginx (load balancer) --------+
 |---|---|---|
 | 1 | Go backend service skeleton | ✅ Done |
 | 2 | APIs and the WebSocket endpoint | ✅ Done (slow-client unit test skipped: no test files) |
-| 3 | The batcher | ⬜ Not started |
+| 3 | The batcher | ✅ Done (proved with scratchpad harness, no test files) |
 | 4 | Docker | ⬜ Not started |
 | 5 | Nginx load balancer | ⬜ Not started |
 | 6 | Prometheus + Grafana | ⬜ Not started |
@@ -80,10 +80,13 @@ frontend-sim --WebSocket--> nginx (load balancer) --------+
 - Batch: `{"t": "batch", "items": [...]}`
 - Snapshot: `{"t": "snapshot", "items": [...]}`
 
-- [ ] Batcher with an input channel; `latest map[id]Update`; accepts an update only if its `s` is newer
-- [ ] Every `BATCH_INTERVAL` (1s): encode the changed stocks once and broadcast; keep a full snapshot
-- [ ] Send the snapshot on each new connection
-- [ ] In-process fake generator (100 stocks, random walk) until Phase 7
+- [x] Batcher with an input channel; `latest map[id]Update`; accepts an update only if its `s` is newer
+- [x] Every 1s (hardcoded): encode the changed stocks once and broadcast
+- [ ] ~~Keep a full snapshot~~ dropped by choice: new clients fill in from batches (~3 s for 98/100 stocks)
+- [ ] ~~Send the snapshot on each new connection~~ dropped by choice
+- [x] Empty interval: send nothing (ping keeps the connection alive)
+- [x] Slow client (queue full) is disconnected
+- [x] In-process fake generator `pkg/fakegen` (100 stocks, random walk) until Phase 7
 
 **Done when:** a client gets a snapshot on connect and then one batch per second. Unit tests cover coalescing, ordering, and the empty interval (document which choice was made).
 

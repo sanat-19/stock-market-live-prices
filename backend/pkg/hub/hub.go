@@ -34,7 +34,7 @@ func (h *Hub) Remove(c *Client) {
 
 // Broadcast puts the message in every client's queue.
 // It never waits: if a client's queue is full, that client is disconnected.
-// Its browser reconnects and gets a fresh snapshot, so it never shows stale prices.
+// Its browser can reconnect and start fresh.
 func (h *Hub) Broadcast(msg []byte) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
