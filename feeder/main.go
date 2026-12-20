@@ -43,7 +43,13 @@ func main() {
 	pub := db.NewPublisher(redisAddr)
 	ctx := context.Background()
 
+	// Start seq from the clock, not 0. After a restart it is still higher than before,
+	// otherwise the ws-servers would ignore our prices as old.
+	startSeq := time.Now().UnixMilli()
 	seqs := make(map[int]int64) // stock id -> last seq
+	for _, s := range stocks {
+		seqs[s.ID] = startSeq
+	}
 
 	log.Infof("publishing %d stocks to redis %s, channel %q, every second", len(stocks), redisAddr, channel)
 

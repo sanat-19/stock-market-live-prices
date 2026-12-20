@@ -2,7 +2,9 @@
 package appconfig
 
 import (
+	"fmt"
 	"os"
+	"strconv"
 
 	"github.com/joho/godotenv"
 	"github.com/redis/go-redis/v9"
@@ -13,10 +15,12 @@ import (
 )
 
 var (
-	Port     string        // HTTP port, from PORT
-	ServerID string        // name of this server, sent in every message, from SERVER_ID
-	Redis    *redis.Client // shared Redis connection, from REDIS_ADDR
-	Hub      *hub.Hub      // all connected WebSocket clients of this server
+	Port       string        // HTTP port, from PORT
+	ServerID   string        // name of this server, sent in every message, from SERVER_ID
+	PublicURL  string        // address users open the WebSocket on, from PUBLIC_URL
+	MaxClients int           // stop sending new users here after this many, from MAX_CLIENTS
+	Redis      *redis.Client // shared Redis connection, from REDIS_ADDR
+	Hub        *hub.Hub      // all connected WebSocket clients of this server
 )
 
 // Load reads .env and env vars, opens the Redis connection and creates the hub.
@@ -28,6 +32,14 @@ func Load() error {
 
 	Port = envOr("PORT", "8080")
 	ServerID = envOr("SERVER_ID", "ws1")
+	PublicURL = envOr("PUBLIC_URL", "ws://localhost:"+Port+"/ws")
+
+	maxClients, err := strconv.Atoi(envOr("MAX_CLIENTS", "20000"))
+	if err != nil {
+		return fmt.Errorf("MAX_CLIENTS must be a number: %w", err)
+	}
+	MaxClients = maxClients
+
 	redisAddr := envOr("REDIS_ADDR", "localhost:6376")
 
 	rdb, err := db.ConnectRedis(redisAddr)

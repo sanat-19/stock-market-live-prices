@@ -12,6 +12,7 @@ import (
 func New() *mux.Router {
 	r := mux.NewRouter()
 	r.HandleFunc("/healthz", healthz).Methods("GET")
+	r.HandleFunc("/connect", api.Connect(appconfig.Hub)).Methods("GET")
 	r.HandleFunc("/ws", api.WS(appconfig.Hub)).Methods("GET")
 	r.HandleFunc("/stats", api.Stats(appconfig.Hub)).Methods("GET")
 	return r
