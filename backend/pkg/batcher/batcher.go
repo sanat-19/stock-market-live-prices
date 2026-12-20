@@ -11,6 +11,7 @@ import (
 
 	"stock-market/appconfig"
 	"stock-market/model"
+	"stock-market/pkg/metrics"
 )
 
 // topic is the Redis pub/sub channel the feeder publishes to.
@@ -68,8 +69,10 @@ func (b *Batcher) Run() {
 func (b *Batcher) apply(u model.PriceUpdate) {
 	old, ok := b.latest[u.ID]
 	if ok && u.Seq <= old.Seq {
+		metrics.PricesIgnored.Inc()
 		return // older or duplicate update: ignore it
 	}
+	metrics.PricesAccepted.Inc()
 	b.latest[u.ID] = u // a second update in the same interval simply overwrites the first
 	b.changed[u.ID] = true
 }

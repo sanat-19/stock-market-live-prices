@@ -1,0 +1,13 @@
+global:
+  scrape_interval: 1s # how often prometheus asks every server for its numbers
+
+scrape_configs:
+  # our servers: prometheus calls http://ws1:8080/metrics and so on
+  - job_name: ws-servers
+    static_configs:
+      - targets: ["ws1:8080", "ws2:8080", "ws3:8080"]
+
+  # prometheus watches itself too
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]

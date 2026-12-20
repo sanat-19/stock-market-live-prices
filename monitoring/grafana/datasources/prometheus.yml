@@ -1,0 +1,11 @@
+# grafana reads this at startup, so we don't have to add prometheus by hand
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    url: http://prometheus:9090
+    isDefault: true
+    jsonData:
+      timeInterval: 1s # same as scrape_interval

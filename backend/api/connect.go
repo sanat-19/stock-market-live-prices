@@ -6,6 +6,7 @@ import (
 
 	"stock-market/appconfig"
 	"stock-market/pkg/hub"
+	"stock-market/pkg/metrics"
 )
 
 // Connect tells a user which server to open the WebSocket to: this one.
@@ -14,10 +15,12 @@ import (
 func Connect(h *hub.Hub) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if h.Count() >= appconfig.MaxClients {
+			metrics.ConnectFull.Inc()
 			http.Error(w, "server full", http.StatusServiceUnavailable) // nginx tries the next server
 			return
 		}
 
+		metrics.ConnectOK.Inc()
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]string{
 			"server": appconfig.ServerID,

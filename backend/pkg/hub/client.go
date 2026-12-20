@@ -4,6 +4,8 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+
+	"stock-market/pkg/metrics"
 )
 
 const (
@@ -12,16 +14,22 @@ const (
 	pingPeriod = 30 * time.Second // how often we ping (must be less than PongWait)
 )
 
+// message is one batch waiting in a client's queue.
+type message struct {
+	data    []byte
+	readyAt time.Time // when the batch was ready, to measure how long delivery takes
+}
+
 // Client is one connected user.
 type Client struct {
 	conn *websocket.Conn
-	send chan []byte // messages waiting to be written to this client
+	send chan message // messages waiting to be written to this client
 }
 
 func NewClient(conn *websocket.Conn) *Client {
 	return &Client{
 		conn: conn,
-		send: make(chan []byte, 4),
+		send: make(chan message, 4),
 	}
 }
 
@@ -43,9 +51,12 @@ func (c *Client) WriteLoop() {
 				c.conn.WriteMessage(websocket.CloseMessage, []byte{})
 				return
 			}
-			if err := c.conn.WriteMessage(websocket.TextMessage, msg); err != nil {
+			if err := c.conn.WriteMessage(websocket.TextMessage, msg.data); err != nil {
 				return
 			}
+			metrics.MessagesSent.Inc()
+			metrics.BytesSent.Add(float64(len(msg.data)))
+			metrics.DeliverySeconds.Observe(time.Since(msg.readyAt).Seconds())
 
 		case <-ticker.C:
 			c.conn.SetWriteDeadline(time.Now().Add(writeWait))

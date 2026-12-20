@@ -22,7 +22,7 @@ Order changed twice: the feeder and Redis came first, and from 2026-12-15 Docker
 | 6 | Docker | ✅ Stack runs with one command (~20,000 connections on half a core) |
 | 7 | Nginx load balancer + multiple servers | ✅ Done (30,000 connections through nginx, 60,000 direct with `/connect`) |
 | 8 | Frontend simulator | ⬜ Next |
-| 9 | Prometheus + Grafana | ⬜ Not started |
+| 9 | Prometheus + Grafana | ✅ Done |
 | 10 | Load test | ⬜ Not started |
 
 ## Rules (every phase)
@@ -221,6 +221,22 @@ That run was stopped on the way to 12,000.
 
 nginx uses ~4-8% CPU while users are joining. At 61,000, 936 users got a 503 and 60,064 stayed connected. No drops or kicks. The ws-servers are the limit now.
 
+**Second direct run, read from Prometheus** (2026-12-21, one run, 500 new connections/s, Apple M1 Pro with 16 GB, Docker limited to 8 CPUs and 8.3 GB, load tool on the same machine). Each row is the last 10 s of a step:
+
+| users | batches sent/s | sent on time | delivery p50 / p99 | CPU per server (limit 50%) | memory, highest server | MB/s sent |
+|---|---|---|---|---|---|---|
+| 6,000 | 6,002 | 100% | 14 / 201 ms | 6% | 84 MB | 38 |
+| 15,000 | 15,004 | 100% | 24 / 237 ms | 11% | 181 MB | 96 |
+| 30,000 | 30,000 | 100% | 95 / 459 ms | 19% | 332 MB | 192 |
+| 45,000 | 44,992 | 100% | 190 / 498 ms | 30% | 514 MB | 288 |
+| 60,000 | 59,875 | 99.8% | 310 / 979 ms | 40% | 709 MB | 383 |
+
+Exactly 20,000 users per server, 60,000 `/connect` answers ok, 0 full, 0 slow users disconnected. p99 rose to ~1.8 s for a moment while users were joining around 50,000.
+
+- "Sent" is what the servers wrote, not what users received (the load tool's own output was not saved).
+- "Delivery" starts when the batch is ready, so it is not the same as the price age in the tables above.
+- 60,000 is also our own cap (3 × `MAX_CLIENTS`), so this is not the breaking point. Repeat before quoting.
+
 Don't compare absolute price age between runs: it includes a fixed offset between the feeder's and batcher's ticks that changes on every restart (~0.2 s in the nginx run, ~0.9 s in the direct run).
 
 **Cost:** every server is reachable by users (own address, own TLS in production), and clients need one extra request.
@@ -242,8 +258,21 @@ Don't compare absolute price age between runs: it includes a fixed offset betwee
 
 **Goal:** see what each ws-server is doing. Explain the concepts first, and the PromQL for every panel.
 
-- [ ] `/metrics`: `ws_connections` (gauge), `ws_messages_sent_total`, `ws_bytes_sent_total`, `ws_dropped_messages_total`, `broadcast_seconds` (histogram), Go runtime metrics
-- [ ] `prometheus` scraping all 3 servers; `grafana` with a provisioned dashboard
+- [x] `prometheus` (port 9090) scraping all 3 servers every 1s; `grafana` (port 3000) with Prometheus added automatically
+- [x] `/metrics` on every server, defined in `backend/pkg/metrics`:
+
+| stat | type | added in |
+|---|---|---|
+| `ws_connections` | gauge | hub.go |
+| `ws_messages_sent_total` | counter | client.go |
+| `ws_bytes_sent_total` | counter | client.go |
+| `ws_delivery_seconds` (batch ready → written to a user) | histogram | client.go |
+| `ws_slow_clients_total` | counter | hub.go |
+| `prices_received_total{result="accepted\|ignored"}` | counter | batcher.go |
+| `connect_requests_total{result="ok\|full"}` | counter | connect.go |
+| CPU, memory, goroutines | free from the Go library | |
+
+- [x] Dashboard, loaded automatically from `monitoring/grafana/dashboard.json` (12 panels, opens at `localhost:3000`)
 
 **Done when:** Grafana at `localhost:3000` shows live connections per server, and running `ws_connections` in Prometheus shows one line per server.
 

@@ -1,0 +1,10 @@
+# grafana reads this at startup and loads our dashboard from the file below
+apiVersion: 1
+
+providers:
+  - name: stock-market
+    type: file
+    updateIntervalSeconds: 10 # edits to dashboard.json show up without a restart
+    allowUiUpdates: false # the file is the source of truth, not the browser
+    options:
+      path: /etc/dashboards
